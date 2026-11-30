@@ -9,6 +9,7 @@ from jarvis.providers.llm.mock import MockLLMProvider
 from jarvis.providers.llm.openai_compat import OpenAICompatProvider
 
 PROVIDER_ENDPOINTS: dict[str, str] = {
+    "openrouter": "https://openrouter.ai/api/v1",
     "grok": "https://api.x.ai/v1",
     "openai": "https://api.openai.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -22,6 +23,14 @@ def resolve_provider_credentials(
 ) -> tuple[str, str, str, str]:
     """Return (provider_name, model_name, api_key, base_url) for the active configuration."""
     provider = settings.jarvis_llm_provider
+    if provider == "openrouter":
+        model = settings.openrouter_debate_model if mode == "debate" else settings.openrouter_model
+        return (
+            "openrouter",
+            model,
+            settings.openrouter_api_key.strip(),
+            PROVIDER_ENDPOINTS["openrouter"],
+        )
     if provider == "grok":
         model = settings.xai_debate_model if mode == "debate" else settings.xai_model
         return ("grok", model, settings.xai_api_key.strip(), PROVIDER_ENDPOINTS["grok"])

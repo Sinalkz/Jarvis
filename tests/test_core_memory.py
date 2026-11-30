@@ -13,13 +13,17 @@ def test_settings_load_and_save_runtime(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     data_dir = tmp_path / "data"
     env_file.write_text(
-        f"JARVIS_DATA_DIR={data_dir}\nXAI_API_KEY=xai-secret-token-12345\n",
+        f"JARVIS_DATA_DIR={data_dir}\n"
+        "OPENROUTER_API_KEY=or-secret-token-12345\n"
+        "XAI_API_KEY=xai-secret-token-12345\n",
         encoding="utf-8",
     )
 
     loaded = load_settings(env_file)
+    assert loaded.openrouter_api_key == "or-secret-token-12345"
     assert loaded.xai_api_key == "xai-secret-token-12345"
     assert loaded.has_active_llm_key() is True
+    assert loaded.voice_backend == "openrouter"
     assert mask_secret(loaded.xai_api_key) == "xai-...2345"
 
     updated = save_runtime_settings(

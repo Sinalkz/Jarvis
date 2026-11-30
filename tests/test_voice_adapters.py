@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import struct
 
+import httpx
 import pytest
 import websockets
 
@@ -14,6 +16,11 @@ from jarvis.providers.voice.elevenlabs_tts import (
     ElevenLabsTTSStream,
     SentenceChunker,
     strip_markdown_for_speech,
+)
+from jarvis.providers.voice.openrouter_voice import (
+    OpenRouterSTTClient,
+    OpenRouterTTSClient,
+    PCMUtteranceBuffer,
 )
 
 
@@ -141,3 +148,47 @@ async def test_elevenlabs_tts_streaming_and_barge_in_abort() -> None:
             await tts.abort()
 
     assert collected == [b"FIRST"]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_tts_stt_and_vad_buffer() -> None:
+    seen_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/audio/speech"):
+            seen_payloads.append(json.loads(request.content))
+            return httpx.Response(200, content=b"ID3MP3BYTES")
+        if request.url.path.endswith("/audio/transcriptions"):
+            return httpx.Response(200, json={"text": "OpenRouter transcription check"})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        tts = OpenRouterTTSClient(
+            api_key="or-key",
+            model="elevenlabs/eleven-flash-v2.5",
+            voice="george",
+            http_client=http_client,
+        )
+
+        async def tokens():
+            yield "Hello Sir. "
+            yield "Ready."
+
+        chunks = [c async for c in tts.stream_audio(tokens())]
+        assert chunks == [b"ID3MP3BYTES", b"ID3MP3BYTES"]
+        assert seen_payloads[0]["voice"] == "george"
+        assert seen_payloads[0]["model"] == "elevenlabs/eleven-flash-v2.5"
+
+        stt = OpenRouterSTTClient(api_key="or-key", http_client=http_client)
+        transcript = await stt.transcribe_pcm(b"\x01\x00" * 200)
+        assert transcript == "OpenRouter transcription check"
+
+    vad = PCMUtteranceBuffer(silence_frames_to_commit=2, preroll_frames=1)
+    loud = struct.pack("<1600h", *([4000] * 1600))
+    quiet = struct.pack("<1600h", *([0] * 1600))
+    assert vad.push(loud) is None
+    assert vad.push(loud) is None
+    assert vad.push(quiet) is None
+    utterance = vad.push(quiet)
+    assert utterance is not None
+    assert len(utterance) >= 8000

@@ -19,6 +19,17 @@ def test_router_falls_back_to_mock_when_key_missing() -> None:
     assert isinstance(provider, MockLLMProvider)
 
 
+def test_router_selects_openrouter_deepseek_default() -> None:
+    settings = Settings(
+        jarvis_llm_provider="openrouter",
+        openrouter_api_key="or-test-key",
+    )
+    provider = build_llm_provider(settings, mode="jarvis")
+    assert isinstance(provider, OpenAICompatProvider)
+    assert provider.provider_name == "openrouter"
+    assert provider.model_name == "deepseek/deepseek-v4.1-flash-1017"
+
+
 def test_router_selects_grok_standard_and_debate_models() -> None:
     settings = Settings(
         jarvis_llm_provider="grok",

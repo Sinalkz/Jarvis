@@ -201,6 +201,8 @@ export function App() {
         });
       } else if (type === "audio_chunk" && typeof msg.audio_base_64 === "string") {
         void engine.enqueuePcm24k(msg.audio_base_64);
+      } else if (type === "audio_mp3_chunk" && typeof msg.audio_base_64 === "string") {
+        void engine.enqueueMp3Chunk(msg.audio_base_64);
       } else if (type === "browser_tts" && typeof msg.text === "string") {
         engine.speakBrowserFallback(msg.text);
       } else if (type === "turn_done" || type === "interrupted") {
@@ -417,8 +419,19 @@ export function App() {
           <span className={`status-chip ${health?.llm_configured ? "is-ok" : "is-warn"}`}>
             Brain: {health ? `${health.llm_provider}${health.llm_configured ? "" : " (setup)"}` : "..."}
           </span>
-          <span className={`status-chip ${health?.elevenlabs_configured ? "is-ok" : "is-warn"}`}>
-            Voice: {health?.elevenlabs_configured ? "ElevenLabs" : "Browser fallback"}
+          <span
+            className={`status-chip ${
+              health?.elevenlabs_configured || health?.openrouter_voice_configured
+                ? "is-ok"
+                : "is-warn"
+            }`}
+          >
+            Voice:{" "}
+            {health?.voice_backend === "elevenlabs"
+              ? "ElevenLabs"
+              : health?.voice_backend === "openrouter"
+                ? "ElevenLabs (OpenRouter)"
+                : "Browser fallback"}
           </span>
           <span className={`status-chip ${health?.calendar.connected ? "is-ok" : "is-warn"}`}>
             Calendar: {health?.calendar.connected ? "Connected" : "Not linked"}

@@ -12,13 +12,17 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export function base64ToInt16(base64: string): Int16Array {
+export function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return new Int16Array(bytes.buffer);
+  return bytes;
+}
+
+export function base64ToInt16(base64: string): Int16Array {
+  return new Int16Array(base64ToUint8Array(base64).buffer);
 }
 
 export class JarvisAudioEngine {
@@ -31,6 +35,8 @@ export class JarvisAudioEngine {
   private isCapturing = false;
   private isPlayingAudio = false;
   private speechStreakFrames = 0;
+  private decodeChain: Promise<void> = Promise.resolve();
+  private playbackGeneration = 0;
 
   private onChunk: (pcmBase64: string, rms: number) => void;
   private onBargeIn: () => void;
@@ -111,19 +117,7 @@ export class JarvisAudioEngine {
     this.onEnergy(0);
   }
 
-  async enqueuePcm24k(base64Chunk: string): Promise<void> {
-    const ctx = await this.ensurePlaybackContext();
-    const int16 = base64ToInt16(base64Chunk);
-    if (int16.length === 0) return;
-
-    const float32 = new Float32Array(int16.length);
-    for (let i = 0; i < int16.length; i++) {
-      float32[i] = int16[i] / 32768;
-    }
-
-    const buffer = ctx.createBuffer(1, float32.length, 24000);
-    buffer.getChannelData(0).set(float32);
-
+  private scheduleAudioBuffer(ctx: AudioContext, buffer: AudioBuffer): void {
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
@@ -146,6 +140,36 @@ export class JarvisAudioEngine {
     src.start(startAt);
   }
 
+  async enqueuePcm24k(base64Chunk: string): Promise<void> {
+    const ctx = await this.ensurePlaybackContext();
+    const int16 = base64ToInt16(base64Chunk);
+    if (int16.length === 0) return;
+
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) {
+      float32[i] = int16[i] / 32768;
+    }
+
+    const buffer = ctx.createBuffer(1, float32.length, 24000);
+    buffer.getChannelData(0).set(float32);
+    this.scheduleAudioBuffer(ctx, buffer);
+  }
+
+  enqueueMp3Chunk(base64Chunk: string): Promise<void> {
+    const gen = this.playbackGeneration;
+    this.decodeChain = this.decodeChain.then(async () => {
+      if (gen !== this.playbackGeneration) return;
+      const ctx = await this.ensurePlaybackContext();
+      const raw = base64ToUint8Array(base64Chunk);
+      const copy = new ArrayBuffer(raw.byteLength);
+      new Uint8Array(copy).set(raw);
+      const audioBuffer = await ctx.decodeAudioData(copy);
+      if (gen !== this.playbackGeneration) return;
+      this.scheduleAudioBuffer(ctx, audioBuffer);
+    });
+    return this.decodeChain;
+  }
+
   speakBrowserFallback(text: string): void {
     if (!("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
@@ -163,6 +187,7 @@ export class JarvisAudioEngine {
   }
 
   stopPlayback(): void {
+    this.playbackGeneration += 1;
     for (const src of this.activeSources) {
       try {
         src.stop();

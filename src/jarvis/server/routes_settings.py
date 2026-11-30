@@ -23,6 +23,12 @@ def _container(request: Request) -> AppContainer:
 
 class SettingsUpdateBody(BaseModel):
     jarvis_llm_provider: LLMProviderName | None = None
+    openrouter_api_key: str | None = None
+    openrouter_model: str | None = None
+    openrouter_debate_model: str | None = None
+    openrouter_tts_model: str | None = None
+    openrouter_tts_voice: str | None = None
+    openrouter_stt_model: str | None = None
     xai_api_key: str | None = None
     xai_model: str | None = None
     xai_debate_model: str | None = None
@@ -58,6 +64,8 @@ def health_check(request: Request) -> dict[str, Any]:
         "llm_provider": s.jarvis_llm_provider,
         "llm_configured": s.has_active_llm_key(),
         "elevenlabs_configured": s.has_elevenlabs_key(),
+        "openrouter_voice_configured": s.has_openrouter_key(),
+        "voice_backend": s.voice_backend,
         "calendar": cal_status,
     }
 
@@ -68,6 +76,13 @@ def get_settings(request: Request) -> dict[str, Any]:
     s = c.settings
     return {
         "jarvis_llm_provider": s.jarvis_llm_provider,
+        "openrouter_api_key": mask_secret(s.openrouter_api_key),
+        "has_openrouter_api_key": bool(s.openrouter_api_key.strip()),
+        "openrouter_model": s.openrouter_model,
+        "openrouter_debate_model": s.openrouter_debate_model,
+        "openrouter_tts_model": s.openrouter_tts_model,
+        "openrouter_tts_voice": s.openrouter_tts_voice,
+        "openrouter_stt_model": s.openrouter_stt_model,
         "xai_api_key": mask_secret(s.xai_api_key),
         "has_xai_api_key": bool(s.xai_api_key.strip()),
         "xai_model": s.xai_model,

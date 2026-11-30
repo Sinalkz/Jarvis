@@ -38,9 +38,12 @@ def cmd_doctor(env_file: str = ".env") -> int:
         f"LLM Brain:   {settings.jarvis_llm_provider} "
         f"({'KEY SET' if settings.has_active_llm_key() else 'SETUP NEEDED'})"
     )
-    print(
-        f"ElevenLabs:  {'KEY SET' if settings.has_elevenlabs_key() else 'FALLBACK (Browser TTS)'}"
-    )
+    voice_label = {
+        "elevenlabs": "ElevenLabs (Direct WebSocket)",
+        "openrouter": "ElevenLabs via OpenRouter",
+        "browser_fallback": "FALLBACK (Browser TTS)",
+    }[settings.voice_backend]
+    print(f"Voice:       {voice_label}")
     print(
         f"Calendar:    {'CONNECTED' if cal.is_connected() else 'NOT LINKED'} "
         f"(creds={'yes' if settings.jarvis_google_credentials_path.exists() else 'no'})"

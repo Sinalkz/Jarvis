@@ -19,7 +19,7 @@ def test_cli_doctor_reports_status(tmp_path: Path, capsys) -> None:
     assert code == 0
     out = capsys.readouterr().out
     assert "LLM Brain:" in out
-    assert "ElevenLabs:" in out
+    assert "Voice:" in out
     assert "Calendar:" in out
 
 

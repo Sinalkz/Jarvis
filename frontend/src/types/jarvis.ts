@@ -74,7 +74,14 @@ export interface DailyBriefing {
 }
 
 export interface JarvisSettings {
-  jarvis_llm_provider: "grok" | "openai" | "gemini" | "groq" | "ollama";
+  jarvis_llm_provider: "openrouter" | "grok" | "openai" | "gemini" | "groq" | "ollama";
+  openrouter_api_key: string;
+  has_openrouter_api_key: boolean;
+  openrouter_model: string;
+  openrouter_debate_model: string;
+  openrouter_tts_model: string;
+  openrouter_tts_voice: string;
+  openrouter_stt_model: string;
   xai_api_key: string;
   has_xai_api_key: boolean;
   xai_model: string;
@@ -118,6 +125,8 @@ export interface HealthStatus {
   llm_provider: string;
   llm_configured: boolean;
   elevenlabs_configured: boolean;
+  openrouter_voice_configured?: boolean;
+  voice_backend?: "elevenlabs" | "openrouter" | "browser_fallback";
   calendar: {
     connected: boolean;
     has_credentials_file: boolean;

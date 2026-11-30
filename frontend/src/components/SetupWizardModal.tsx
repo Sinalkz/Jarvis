@@ -12,6 +12,7 @@ interface SetupWizardModalProps {
 export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalProps) {
   const [settings, setSettings] = useState<JarvisSettings | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [openrouterKeyInput, setOpenrouterKeyInput] = useState("");
   const [xaiKeyInput, setXaiKeyInput] = useState("");
   const [openaiKeyInput, setOpenaiKeyInput] = useState("");
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
@@ -29,6 +30,7 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
         const [s, v] = await Promise.all([api.getSettings(), api.listVoices()]);
         setSettings(s);
         setVoices(v.voices);
+        setOpenrouterKeyInput("");
         setXaiKeyInput("");
         setOpenaiKeyInput("");
         setGeminiKeyInput("");
@@ -49,6 +51,11 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
     try {
       const updates: Partial<JarvisSettings> = {
         jarvis_llm_provider: settings.jarvis_llm_provider,
+        openrouter_model: settings.openrouter_model,
+        openrouter_debate_model: settings.openrouter_debate_model,
+        openrouter_tts_model: settings.openrouter_tts_model,
+        openrouter_tts_voice: settings.openrouter_tts_voice,
+        openrouter_stt_model: settings.openrouter_stt_model,
         xai_model: settings.xai_model,
         xai_debate_model: settings.xai_debate_model,
         openai_model: settings.openai_model,
@@ -64,6 +71,7 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
         jarvis_timezone: settings.jarvis_timezone,
         jarvis_rss_feeds: settings.jarvis_rss_feeds,
       };
+      if (openrouterKeyInput.trim()) updates.openrouter_api_key = openrouterKeyInput.trim();
       if (xaiKeyInput.trim()) updates.xai_api_key = xaiKeyInput.trim();
       if (openaiKeyInput.trim()) updates.openai_api_key = openaiKeyInput.trim();
       if (geminiKeyInput.trim()) updates.gemini_api_key = geminiKeyInput.trim();
@@ -142,7 +150,8 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
                   })
                 }
               >
-                <option value="grok">xAI Grok (Default)</option>
+                <option value="openrouter">OpenRouter (Default)</option>
+                <option value="grok">xAI Grok</option>
                 <option value="openai">OpenAI</option>
                 <option value="gemini">Google Gemini</option>
                 <option value="groq">Groq</option>
@@ -159,10 +168,65 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
             </label>
 
             <label className="field">
-              xAI Grok API Key {settings.has_xai_api_key ? `(${settings.xai_api_key})` : "(unset)"}
+              OpenRouter API Key{" "}
+              {settings.has_openrouter_api_key ? `(${settings.openrouter_api_key})` : "(unset)"}
               <input
                 type="password"
-                placeholder="Paste new XAI_API_KEY to update"
+                placeholder="Paste OPENROUTER_API_KEY"
+                value={openrouterKeyInput}
+                onChange={(e) => setOpenrouterKeyInput(e.target.value)}
+              />
+            </label>
+
+            <label className="field">
+              OpenRouter Fast / Debate Model
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  value={settings.openrouter_model}
+                  onChange={(e) => setSettings({ ...settings, openrouter_model: e.target.value })}
+                  title="Fast model"
+                />
+                <input
+                  value={settings.openrouter_debate_model}
+                  onChange={(e) =>
+                    setSettings({ ...settings, openrouter_debate_model: e.target.value })
+                  }
+                  title="Debate model"
+                />
+              </div>
+            </label>
+
+            <label className="field">
+              OpenRouter Voice (ElevenLabs via OpenRouter)
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  value={settings.openrouter_tts_model}
+                  onChange={(e) =>
+                    setSettings({ ...settings, openrouter_tts_model: e.target.value })
+                  }
+                  title="OpenRouter TTS model"
+                />
+                <select
+                  value={settings.openrouter_tts_voice}
+                  onChange={(e) =>
+                    setSettings({ ...settings, openrouter_tts_voice: e.target.value })
+                  }
+                  title="OpenRouter premade voice"
+                >
+                  <option value="george">george (British)</option>
+                  <option value="daniel">daniel (British)</option>
+                  <option value="brian">brian</option>
+                  <option value="chris">chris</option>
+                  <option value="rachel">rachel</option>
+                </select>
+              </div>
+            </label>
+
+            <label className="field">
+              xAI Grok API Key {settings.has_xai_api_key ? `(${settings.xai_api_key})` : "(optional)"}
+              <input
+                type="password"
+                placeholder="Optional XAI_API_KEY"
                 value={xaiKeyInput}
                 onChange={(e) => setXaiKeyInput(e.target.value)}
               />

@@ -14,6 +14,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jarvis.core.persona import PersonaMode
 from jarvis.providers.voice.elevenlabs_stt import ElevenLabsSTTStream
 from jarvis.providers.voice.elevenlabs_tts import ElevenLabsTTSStream
+from jarvis.providers.voice.openrouter_voice import (
+    OpenRouterSTTClient,
+    OpenRouterTTSClient,
+    PCMUtteranceBuffer,
+)
 from jarvis.server.state import AppContainer
 
 router = APIRouter(tags=["voice"])
@@ -41,8 +46,9 @@ class VoiceSession:
         self._send_lock = asyncio.Lock()
         self._stt: ElevenLabsSTTStream | None = None
         self._stt_reader_task: asyncio.Task[None] | None = None
+        self._pcm_buffer = PCMUtteranceBuffer()
         self._turn_task: asyncio.Task[None] | None = None
-        self._tts: ElevenLabsTTSStream | None = None
+        self._tts: ElevenLabsTTSStream | OpenRouterTTSClient | None = None
         self._warned_no_stt = False
 
     async def send_json(self, payload: dict[str, Any]) -> None:
@@ -67,17 +73,6 @@ class VoiceSession:
         if self._stt is not None:
             return self._stt
         if not self.container.settings.has_elevenlabs_key():
-            if not self._warned_no_stt:
-                self._warned_no_stt = True
-                await self.send_json(
-                    {
-                        "type": "info",
-                        "message": (
-                            "ElevenLabs API key not configured; use typed chat or browser "
-                            "speech fallback, or add ELEVENLABS_API_KEY in Setup Wizard."
-                        ),
-                    }
-                )
             return None
 
         strategy: Literal["vad", "manual"] = (
@@ -98,6 +93,64 @@ class VoiceSession:
         self._stt_reader_task = asyncio.create_task(self._read_stt_events(stt))
         return stt
 
+    async def handle_audio_chunk(self, pcm: bytes) -> None:
+        settings = self.container.settings
+        if settings.has_elevenlabs_key():
+            stt = await self.ensure_stt()
+            if stt is not None:
+                await stt.send_pcm(pcm)
+            return
+
+        if settings.has_openrouter_key():
+            manual_only = self.voice_mode == "push_to_talk"
+            utterance = self._pcm_buffer.push(pcm, manual_only=manual_only)
+            if utterance:
+                await self._transcribe_openrouter_utterance(utterance)
+            return
+
+        if not self._warned_no_stt:
+            self._warned_no_stt = True
+            await self.send_json(
+                {
+                    "type": "info",
+                    "message": (
+                        "Add OPENROUTER_API_KEY or ELEVENLABS_API_KEY in Setup Wizard for "
+                        "voice transcription, or use typed chat."
+                    ),
+                }
+            )
+
+    async def commit_audio(self) -> None:
+        settings = self.container.settings
+        if settings.has_elevenlabs_key():
+            if self._stt is not None:
+                await self._stt.commit()
+            return
+        if settings.has_openrouter_key():
+            utterance = self._pcm_buffer.flush()
+            if utterance:
+                await self._transcribe_openrouter_utterance(utterance)
+
+    async def _transcribe_openrouter_utterance(self, pcm_bytes: bytes) -> None:
+        settings = self.container.settings
+        client = OpenRouterSTTClient(
+            api_key=settings.openrouter_api_key,
+            model=settings.openrouter_stt_model,
+        )
+        await self.send_json({"type": "partial_transcript", "text": "Transcribing..."})
+        try:
+            text = await client.transcribe_pcm(pcm_bytes)
+        except Exception as exc:
+            await self.send_json({"type": "partial_transcript", "text": ""})
+            await self.send_json({"type": "error", "message": f"OpenRouter STT error: {exc}"})
+            return
+
+        if not text:
+            await self.send_json({"type": "partial_transcript", "text": ""})
+            return
+        await self.send_json({"type": "committed_transcript", "text": text})
+        await self.start_turn(text)
+
     async def close_stt(self) -> None:
         if self._stt_reader_task is not None and not self._stt_reader_task.done():
             self._stt_reader_task.cancel()
@@ -107,6 +160,7 @@ class VoiceSession:
         if self._stt is not None:
             await self._stt.close()
             self._stt = None
+        self._pcm_buffer.flush()
 
     async def _read_stt_events(self, stt: ElevenLabsSTTStream) -> None:
         try:
@@ -125,9 +179,36 @@ class VoiceSession:
         await self.interrupt()
         self._turn_task = asyncio.create_task(self._run_turn(user_text))
 
+    def _build_tts_backend(
+        self,
+    ) -> tuple[str, ElevenLabsTTSStream | OpenRouterTTSClient] | None:
+        settings = self.container.settings
+        if not self.use_tts:
+            return None
+        if settings.has_elevenlabs_key():
+            return (
+                "audio_chunk",
+                ElevenLabsTTSStream(
+                    api_key=settings.elevenlabs_api_key,
+                    voice_id=settings.elevenlabs_voice_id,
+                    model_id=settings.elevenlabs_tts_model,
+                ),
+            )
+        if settings.has_openrouter_key():
+            return (
+                "audio_mp3_chunk",
+                OpenRouterTTSClient(
+                    api_key=settings.openrouter_api_key,
+                    model=settings.openrouter_tts_model,
+                    voice=settings.openrouter_tts_voice,
+                ),
+            )
+        return None
+
     async def _stream_tts_from_queue(
         self,
-        tts: ElevenLabsTTSStream,
+        tts: ElevenLabsTTSStream | OpenRouterTTSClient,
+        event_type: str,
         queue: asyncio.Queue[str | None],
     ) -> None:
         async def _token_gen() -> AsyncIterator[str]:
@@ -138,11 +219,11 @@ class VoiceSession:
                 yield item
 
         try:
-            async for pcm in tts.stream_audio(_token_gen()):
+            async for chunk in tts.stream_audio(_token_gen()):
                 await self.send_json(
                     {
-                        "type": "audio_chunk",
-                        "audio_base_64": base64.b64encode(pcm).decode("ascii"),
+                        "type": event_type,
+                        "audio_base_64": base64.b64encode(chunk).decode("ascii"),
                     }
                 )
             await self.send_json({"type": "audio_end"})
@@ -154,20 +235,15 @@ class VoiceSession:
 
     async def _run_turn(self, user_text: str) -> None:
         await self.send_json({"type": "state", "state": "thinking"})
-        settings = self.container.settings
-        wants_elevenlabs_tts = self.use_tts and settings.has_elevenlabs_key()
+        tts_spec = self._build_tts_backend()
         tts_queue: asyncio.Queue[str | None] | None = None
         tts_task: asyncio.Task[None] | None = None
 
-        if wants_elevenlabs_tts:
-            tts = ElevenLabsTTSStream(
-                api_key=settings.elevenlabs_api_key,
-                voice_id=settings.elevenlabs_voice_id,
-                model_id=settings.elevenlabs_tts_model,
-            )
+        if tts_spec is not None:
+            event_type, tts = tts_spec
             self._tts = tts
             tts_queue = asyncio.Queue()
-            tts_task = asyncio.create_task(self._stream_tts_from_queue(tts, tts_queue))
+            tts_task = asyncio.create_task(self._stream_tts_from_queue(tts, event_type, tts_queue))
 
         full_text = ""
         started_speaking = False
@@ -203,7 +279,6 @@ class VoiceSession:
                 await tts_queue.put(None)
                 await tts_task
             elif self.use_tts and full_text:
-                # Graceful browser SpeechSynthesis fallback when ElevenLabs key is missing
                 await self.send_json({"type": "browser_tts", "text": full_text})
         except asyncio.CancelledError:
             if tts_task is not None and not tts_task.done():
@@ -219,18 +294,14 @@ class VoiceSession:
 
         async def _speak() -> None:
             await self.send_json({"type": "state", "state": "speaking"})
-            settings = self.container.settings
-            if self.use_tts and settings.has_elevenlabs_key():
-                tts = ElevenLabsTTSStream(
-                    api_key=settings.elevenlabs_api_key,
-                    voice_id=settings.elevenlabs_voice_id,
-                    model_id=settings.elevenlabs_tts_model,
-                )
+            tts_spec = self._build_tts_backend()
+            if tts_spec is not None:
+                event_type, tts = tts_spec
                 self._tts = tts
                 q: asyncio.Queue[str | None] = asyncio.Queue()
                 await q.put(text)
                 await q.put(None)
-                await self._stream_tts_from_queue(tts, q)
+                await self._stream_tts_from_queue(tts, event_type, q)
                 self._tts = None
             else:
                 await self.send_json({"type": "browser_tts", "text": text})
@@ -265,14 +336,11 @@ async def voice_websocket(websocket: WebSocket) -> None:
             msg = json.loads(raw)
             msg_type = msg.get("type")
 
-            if msg_type == "audio_chunk":
-                stt = await session.ensure_stt()
-                if stt is not None and msg.get("audio_base_64"):
-                    pcm = base64.b64decode(msg["audio_base_64"])
-                    await stt.send_pcm(pcm)
+            if msg_type == "audio_chunk" and msg.get("audio_base_64"):
+                pcm = base64.b64decode(msg["audio_base_64"])
+                await session.handle_audio_chunk(pcm)
             elif msg_type == "commit_turn":
-                if session._stt is not None:
-                    await session._stt.commit()
+                await session.commit_audio()
             elif msg_type == "interrupt":
                 await session.interrupt()
             elif msg_type == "text_turn":

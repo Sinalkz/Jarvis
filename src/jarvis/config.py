@@ -10,9 +10,10 @@ from dotenv import dotenv_values
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-LLMProviderName = Literal["grok", "openai", "gemini", "groq", "ollama"]
+LLMProviderName = Literal["openrouter", "grok", "openai", "gemini", "groq", "ollama"]
 
 SECRET_ENV_KEYS = {
+    "openrouter_api_key": "OPENROUTER_API_KEY",
     "xai_api_key": "XAI_API_KEY",
     "openai_api_key": "OPENAI_API_KEY",
     "gemini_api_key": "GEMINI_API_KEY",
@@ -23,6 +24,11 @@ SECRET_ENV_KEYS = {
 ENV_KEY_MAP = {
     **SECRET_ENV_KEYS,
     "jarvis_llm_provider": "JARVIS_LLM_PROVIDER",
+    "openrouter_model": "OPENROUTER_MODEL",
+    "openrouter_debate_model": "OPENROUTER_DEBATE_MODEL",
+    "openrouter_tts_model": "OPENROUTER_TTS_MODEL",
+    "openrouter_tts_voice": "OPENROUTER_TTS_VOICE",
+    "openrouter_stt_model": "OPENROUTER_STT_MODEL",
     "xai_model": "XAI_MODEL",
     "xai_debate_model": "XAI_DEBATE_MODEL",
     "openai_model": "OPENAI_MODEL",
@@ -52,7 +58,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    jarvis_llm_provider: LLMProviderName = "grok"
+    jarvis_llm_provider: LLMProviderName = "openrouter"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "deepseek/deepseek-v4.1-flash-1017"
+    openrouter_debate_model: str = "deepseek/deepseek-v4.1-flash-1017"
+    openrouter_tts_model: str = "elevenlabs/eleven-flash-v2.5"
+    openrouter_tts_voice: str = "george"
+    openrouter_stt_model: str = "elevenlabs/scribe-v2"
+
     xai_api_key: str = ""
     xai_model: str = "grok-4-1-fast-non-reasoning"
     xai_debate_model: str = "grok-4.7"
@@ -105,6 +118,7 @@ class Settings(BaseSettings):
         if provider == "ollama":
             return bool(self.ollama_base_url.strip())
         key_map = {
+            "openrouter": self.openrouter_api_key,
             "grok": self.xai_api_key,
             "openai": self.openai_api_key,
             "gemini": self.gemini_api_key,
@@ -114,6 +128,17 @@ class Settings(BaseSettings):
 
     def has_elevenlabs_key(self) -> bool:
         return bool(self.elevenlabs_api_key.strip())
+
+    def has_openrouter_key(self) -> bool:
+        return bool(self.openrouter_api_key.strip())
+
+    @property
+    def voice_backend(self) -> str:
+        if self.has_elevenlabs_key():
+            return "elevenlabs"
+        if self.has_openrouter_key():
+            return "openrouter"
+        return "browser_fallback"
 
 
 def mask_secret(value: str) -> str:
