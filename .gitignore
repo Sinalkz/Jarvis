@@ -21,6 +21,7 @@ token.json
 # Frontend
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 # OS & Editors
 .DS_Store

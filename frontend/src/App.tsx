@@ -2,12 +2,18 @@ import { Settings2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api/client";
 import { JarvisAudioEngine } from "./audio/audioEngine";
+import { BriefingPanel } from "./components/BriefingPanel";
 import { ChatStream } from "./components/ChatStream";
 import { ControlBar } from "./components/ControlBar";
+import { IdeasCalendarPanel } from "./components/IdeasCalendarPanel";
+import { SetupWizardModal } from "./components/SetupWizardModal";
 import { VoiceOrb } from "./components/VoiceOrb";
 import type {
+  CalendarEventItem,
   ChatMessage,
+  DailyBriefing,
   HealthStatus,
+  IdeaItem,
   PendingApproval,
   PersonaMode,
   VoiceInputMode,
@@ -32,6 +38,12 @@ export function App() {
   const [energy, setEnergy] = useState(0);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
+  const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
+  const [briefingLoading, setBriefingLoading] = useState(false);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
+  const [ideas, setIdeas] = useState<IdeaItem[]>([]);
+  const [setupOpen, setSetupOpen] = useState(false);
+
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<JarvisAudioEngine | null>(null);
   const activeAssistantIdRef = useRef<string | null>(null);
@@ -41,18 +53,37 @@ export function App() {
   voiceModeRef.current = voiceMode;
   isPttHoldingRef.current = isPttHolding;
 
-  const refreshHealth = useCallback(async () => {
+  const refreshSidebarData = useCallback(async () => {
     try {
-      const h = await api.health();
+      const [h, cal, ideaRes] = await Promise.all([
+        api.health(),
+        api.getCalendarEvents(3),
+        api.listIdeas(),
+      ]);
       setHealth(h);
+      setCalendarEvents(cal.events);
+      setIdeas(ideaRes.ideas);
     } catch {
       setStatusBanner("Backend unreachable. Ensure Jarvis server is running.");
     }
   }, []);
 
+  const loadTodayBriefing = useCallback(async (force = false) => {
+    setBriefingLoading(true);
+    try {
+      const res = force ? await api.refreshBriefing() : await api.getTodayBriefing();
+      setBriefing(res.briefing);
+    } catch {
+      // Non-fatal if offline
+    } finally {
+      setBriefingLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    void refreshHealth();
-  }, [refreshHealth]);
+    void refreshSidebarData();
+    void loadTodayBriefing(false);
+  }, [loadTodayBriefing, refreshSidebarData]);
 
   const sendWs = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -175,6 +206,7 @@ export function App() {
       } else if (type === "turn_done" || type === "interrupted") {
         activeAssistantIdRef.current = null;
         setIsBusy(false);
+        void refreshSidebarData();
       } else if ((type === "error" || type === "info") && typeof msg.message === "string") {
         setStatusBanner(msg.message);
       }
@@ -185,7 +217,7 @@ export function App() {
       engine.stopPlayback();
       ws.close();
     };
-  }, [sendWs]);
+  }, [refreshSidebarData, sendWs]);
 
   const handleVoiceModeChange = useCallback(
     async (nextMode: VoiceInputMode) => {
@@ -248,8 +280,9 @@ export function App() {
   }, [handlePttEnd, handlePttStart]);
 
   const handleSendText = useCallback(
-    async (text: string) => {
+    async (text: string, modeOverride?: PersonaMode) => {
       setStatusBanner(null);
+      const effectiveMode = modeOverride ?? personaMode;
       setMessages((prev) => [
         ...prev,
         { id: makeId(), role: "user", content: text, channel: "text" },
@@ -259,6 +292,9 @@ export function App() {
         await audioRef.current?.ensurePlaybackContext();
         activeAssistantIdRef.current = null;
         setIsBusy(true);
+        if (modeOverride) {
+          sendWs({ type: "set_config", mode: modeOverride });
+        }
         sendWs({ type: "text_turn", text });
         return;
       }
@@ -270,7 +306,7 @@ export function App() {
         { id: assistantId, role: "assistant", content: "", channel: "text" },
       ]);
       try {
-        for await (const ev of api.streamChat(text, conversationId, personaMode)) {
+        for await (const ev of api.streamChat(text, conversationId, effectiveMode)) {
           if (ev.type === "session" && typeof ev.conversation_id === "string") {
             setConversationId(ev.conversation_id);
           } else if (ev.type === "text_delta" && typeof ev.text === "string") {
@@ -298,13 +334,14 @@ export function App() {
             );
           }
         }
+        void refreshSidebarData();
       } catch (err) {
         setStatusBanner(String(err));
       } finally {
         setIsBusy(false);
       }
     },
-    [conversationId, personaMode, sendWs, ttsEnabled],
+    [conversationId, personaMode, refreshSidebarData, sendWs, ttsEnabled],
   );
 
   const handleResolveApproval = useCallback(
@@ -325,11 +362,12 @@ export function App() {
               channel: "text",
             }),
         );
+        void refreshSidebarData();
       } catch (err) {
         setStatusBanner(String(err));
       }
     },
-    [],
+    [refreshSidebarData],
   );
 
   const handleTogglePersona = useCallback(() => {
@@ -346,6 +384,27 @@ export function App() {
     }
     sendWs({ type: "set_config", use_tts: next });
   }, [sendWs, ttsEnabled]);
+
+  const handleSpeakSummary = useCallback(
+    async (summary: string) => {
+      await audioRef.current?.ensurePlaybackContext();
+      if (!sendWs({ type: "speak_text", text: summary })) {
+        audioRef.current?.speakBrowserFallback(summary);
+      }
+    },
+    [sendWs],
+  );
+
+  const handleDebateIdea = useCallback(
+    (idea: IdeaItem) => {
+      setPersonaMode("debate");
+      void handleSendText(
+        `Let's spar on my idea "${idea.title}": ${idea.thesis}. Challenge it.`,
+        "debate",
+      );
+    },
+    [handleSendText],
+  );
 
   return (
     <div className="hud-shell">
@@ -364,7 +423,7 @@ export function App() {
           <span className={`status-chip ${health?.calendar.connected ? "is-ok" : "is-warn"}`}>
             Calendar: {health?.calendar.connected ? "Connected" : "Not linked"}
           </span>
-          <button type="button" className="btn" title="Setup Wizard">
+          <button type="button" className="btn" onClick={() => setSetupOpen(true)}>
             <Settings2 size={14} />
             Setup
           </button>
@@ -401,19 +460,35 @@ export function App() {
             onToggleTts={handleToggleTts}
             onPttStart={handlePttStart}
             onPttEnd={handlePttEnd}
-            onSendText={handleSendText}
+            onSendText={(t) => void handleSendText(t)}
           />
         </section>
 
         <aside className="hud-side-col">
-          <div className="hud-card">
-            <div className="hud-card-header">
-              <h2 className="hud-card-title">Telemetry & Briefings</h2>
-            </div>
-            <p className="item-sub">Daily briefings, calendar agenda, and idea threads load here.</p>
-          </div>
+          <BriefingPanel
+            briefing={briefing}
+            loading={briefingLoading}
+            onRefresh={() => void loadTodayBriefing(true)}
+            onSpeakSummary={(s) => void handleSpeakSummary(s)}
+          />
+          <IdeasCalendarPanel
+            calendarConnected={Boolean(health?.calendar.connected)}
+            events={calendarEvents}
+            ideas={ideas}
+            onOpenSetup={() => setSetupOpen(true)}
+            onDebateIdea={handleDebateIdea}
+          />
         </aside>
       </main>
+
+      <SetupWizardModal
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        onSaved={() => {
+          void refreshSidebarData();
+          void loadTodayBriefing(true);
+        }}
+      />
     </div>
   );
 }
