@@ -19,11 +19,15 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
   const [groqKeyInput, setGroqKeyInput] = useState("");
   const [elevenKeyInput, setElevenKeyInput] = useState("");
   const [credsJson, setCredsJson] = useState("");
+  const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setAuthUrl(null);
+      return;
+    }
     setStatusMsg(null);
     void (async () => {
       try {
@@ -41,6 +45,24 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
       }
     })();
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !authUrl) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const h = await api.health();
+        if (h.calendar.connected) {
+          setAuthUrl(null);
+          setSettings((prev) => (prev ? { ...prev, calendar: h.calendar } : prev));
+          setStatusMsg("Google Calendar authorized!");
+          onSaved();
+        }
+      } catch {
+        // Ignore transient poll errors while user signs in
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [open, authUrl, onSaved]);
 
   if (!open || !settings) return null;
 
@@ -106,12 +128,20 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
   };
 
   const handleAuthCalendar = async () => {
-    setStatusMsg("Opening local Google OAuth consent flow in browser...");
+    setStatusMsg("Preparing Google OAuth sign-in...");
     try {
       const res = await api.authCalendar();
       setSettings((prev) => (prev ? { ...prev, calendar: res.calendar } : prev));
-      setStatusMsg("Google Calendar authorized!");
-      onSaved();
+      if (res.auth_url) {
+        setAuthUrl(res.auth_url);
+        window.open(res.auth_url, "_blank", "noopener,noreferrer");
+        setStatusMsg(
+          "Finish sign-in in the opened Google tab (or click the link below). Waiting for approval...",
+        );
+      } else if (res.connected) {
+        setStatusMsg("Google Calendar authorized!");
+        onSaved();
+      }
     } catch (err) {
       setStatusMsg(`Google Calendar auth failed: ${String(err)}`);
     }
@@ -368,6 +398,19 @@ export function SetupWizardModal({ open, onClose, onSaved }: SetupWizardModalPro
               Authorize Google Calendar
             </button>
           </div>
+          {authUrl && (
+            <div style={{ marginTop: 8, fontSize: 13 }}>
+              Popup blocked?{" "}
+              <a
+                href={authUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: "var(--accent)", textDecoration: "underline" }}
+              >
+                Open Google Authorization Page
+              </a>
+            </div>
+          )}
         </div>
       </div>
     </div>

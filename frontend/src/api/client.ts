@@ -41,7 +41,7 @@ export const api = {
       },
     ),
   authCalendar: () =>
-    jsonRequest<{ connected: boolean; calendar: HealthStatus["calendar"] }>(
+    jsonRequest<{ connected: boolean; auth_url?: string; calendar: HealthStatus["calendar"] }>(
       "/api/calendar/auth",
       { method: "POST" },
     ),

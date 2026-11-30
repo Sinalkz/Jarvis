@@ -189,8 +189,12 @@ async def trigger_calendar_auth(request: Request) -> dict[str, Any]:
     if not isinstance(c.calendar, GoogleCalendarClient):
         return {"connected": c.calendar.is_connected(), "calendar": c.calendar.status_summary()}
     try:
-        status = await c.calendar.authenticate_interactive()
-        return {"connected": True, "calendar": status}
+        auth_url = c.calendar.start_browser_auth()
+        return {
+            "connected": c.calendar.is_connected(),
+            "auth_url": auth_url,
+            "calendar": c.calendar.status_summary(),
+        }
     except FileNotFoundError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

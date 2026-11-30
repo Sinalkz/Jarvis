@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.auth.transport.requests import Request
@@ -112,6 +115,7 @@ class GoogleCalendarClient:
         self.calendar_id = calendar_id
         self.timezone_name = timezone_name
         self._service_factory = service_factory
+        self._pending_oauth_server: HTTPServer | None = None
 
     def _load_credentials(self) -> Credentials | None:
         if not self.token_path.exists():
@@ -157,6 +161,103 @@ class GoogleCalendarClient:
 
         await asyncio.to_thread(_run_flow)
         return self.status_summary()
+
+    def start_browser_auth(self) -> str:
+        """Start a local OAuth2 callback listener and return the Google consent URL immediately."""
+        if not self.credentials_path.exists():
+            raise FileNotFoundError(
+                f"Google OAuth credentials file not found at {self.credentials_path}. "
+                "Download Desktop App credentials JSON from Google Cloud Console first."
+            )
+
+        if self._pending_oauth_server is not None:
+            try:
+                self._pending_oauth_server.server_close()
+            except Exception:
+                pass
+            self._pending_oauth_server = None
+
+        flow = InstalledAppFlow.from_client_secrets_file(
+            str(self.credentials_path),
+            CALENDAR_SCOPES,
+        )
+        token_path = self.token_path
+        done_event = threading.Event()
+        parent = self
+
+        class _OAuthCallbackHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def do_GET(self) -> None:
+                parsed = urlparse(self.path)
+                qs = parse_qs(parsed.query)
+                if "code" not in qs and "error" not in qs:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+
+                if "error" in qs:
+                    err = qs["error"][0]
+                    self.send_response(400)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(
+                        f"<h3>Google Calendar authorization failed: {err}</h3>"
+                        "<p>You can close this tab and retry in Jarvis Setup.</p>".encode()
+                    )
+                    done_event.set()
+                    return
+
+                code = qs["code"][0]
+                try:
+                    flow.fetch_token(code=code)
+                    creds = flow.credentials
+                    token_path.parent.mkdir(parents=True, exist_ok=True)
+                    token_path.write_text(creds.to_json(), encoding="utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(
+                        b"<h2>Jarvis: Google Calendar Connected!</h2>"
+                        b"<p>You may close this tab and return to Jarvis.</p>"
+                    )
+                except Exception as exc:
+                    self.send_response(500)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(
+                        f"<h3>Failed to exchange OAuth code: {exc}</h3>".encode()
+                    )
+                finally:
+                    done_event.set()
+
+        server = HTTPServer(("localhost", 0), _OAuthCallbackHandler)
+        server.timeout = 300
+        port = server.server_address[1]
+        flow.redirect_uri = f"http://localhost:{port}/"
+        auth_url, _ = flow.authorization_url(
+            access_type="offline",
+            prompt="consent",
+        )
+        self._pending_oauth_server = server
+
+        def _serve_callback() -> None:
+            try:
+                for _ in range(8):
+                    if done_event.is_set():
+                        break
+                    server.handle_request()
+            finally:
+                try:
+                    server.server_close()
+                except Exception:
+                    pass
+                if parent._pending_oauth_server is server:
+                    parent._pending_oauth_server = None
+
+        threading.Thread(target=_serve_callback, daemon=True).start()
+        return auth_url
 
     def _get_service(self) -> Any:
         if self._service_factory is not None:
