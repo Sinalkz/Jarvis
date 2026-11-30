@@ -1,6 +1,6 @@
 # J.A.R.V.I.S.
 
-A personal, modular voice and chat AI assistant built as a passion and hobby project by a Computer Science student (`a.lakzaee`). Designed to be fast, genuine, and cross-platform (Windows & macOS), starting with daily briefings, idea sparring/debating, and Google Calendar management — with a clean plugin/tool foundation for future local PC automation, Docker workflows, and deployment tasks.
+A personal, modular voice and chat AI assistant built as a passion and hobby. Designed to be fast, genuine, and cross-platform (Windows & macOS), starting with daily briefings, idea sparring/debating, and Google Calendar management — with a clean plugin/tool foundation for future local PC automation, Docker workflows, and deployment tasks.
 
 ## Core Architecture
 
