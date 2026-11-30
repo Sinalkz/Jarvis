@@ -46,6 +46,7 @@ class VoiceSession:
         self._send_lock = asyncio.Lock()
         self._stt: ElevenLabsSTTStream | None = None
         self._stt_reader_task: asyncio.Task[None] | None = None
+        self._stt_task: asyncio.Task[None] | None = None
         self._pcm_buffer = PCMUtteranceBuffer()
         self._turn_task: asyncio.Task[None] | None = None
         self._tts: ElevenLabsTTSStream | OpenRouterTTSClient | None = None
@@ -105,7 +106,7 @@ class VoiceSession:
             manual_only = self.voice_mode == "push_to_talk"
             utterance = self._pcm_buffer.push(pcm, manual_only=manual_only)
             if utterance:
-                await self._transcribe_openrouter_utterance(utterance)
+                self._dispatch_openrouter_stt(utterance)
             return
 
         if not self._warned_no_stt:
@@ -129,17 +130,26 @@ class VoiceSession:
         if settings.has_openrouter_key():
             utterance = self._pcm_buffer.flush()
             if utterance:
-                await self._transcribe_openrouter_utterance(utterance)
+                self._dispatch_openrouter_stt(utterance)
+
+    def _dispatch_openrouter_stt(self, pcm_bytes: bytes) -> None:
+        if self._stt_task is not None and not self._stt_task.done():
+            self._stt_task.cancel()
+        self._stt_task = asyncio.create_task(self._transcribe_openrouter_utterance(pcm_bytes))
 
     async def _transcribe_openrouter_utterance(self, pcm_bytes: bytes) -> None:
         settings = self.container.settings
         client = OpenRouterSTTClient(
             api_key=settings.openrouter_api_key,
             model=settings.openrouter_stt_model,
+            http_client=self.container.http_client,
         )
         await self.send_json({"type": "partial_transcript", "text": "Transcribing..."})
         try:
             text = await client.transcribe_pcm(pcm_bytes)
+        except asyncio.CancelledError:
+            await self.send_json({"type": "partial_transcript", "text": ""})
+            return
         except Exception as exc:
             await self.send_json({"type": "partial_transcript", "text": ""})
             await self.send_json({"type": "error", "message": f"OpenRouter STT error: {exc}"})
@@ -152,6 +162,11 @@ class VoiceSession:
         await self.start_turn(text)
 
     async def close_stt(self) -> None:
+        if self._stt_task is not None and not self._stt_task.done():
+            self._stt_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._stt_task
+        self._stt_task = None
         if self._stt_reader_task is not None and not self._stt_reader_task.done():
             self._stt_reader_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -201,6 +216,7 @@ class VoiceSession:
                     api_key=settings.openrouter_api_key,
                     model=settings.openrouter_tts_model,
                     voice=settings.openrouter_tts_voice,
+                    http_client=self.container.http_client,
                 ),
             )
         return None

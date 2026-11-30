@@ -30,9 +30,16 @@ def strip_markdown_for_speech(text: str) -> str:
 class SentenceChunker:
     """Incrementally breaks LLM token deltas into natural low-latency TTS phrases."""
 
-    def __init__(self, *, min_clause_chars: int = 28) -> None:
+    def __init__(
+        self,
+        *,
+        min_clause_chars: int = 28,
+        first_clause_chars: int | None = None,
+    ) -> None:
         self._buf = ""
         self._min_clause_chars = min_clause_chars
+        self._first_clause_chars = first_clause_chars
+        self._emitted_count = 0
 
     def push(self, delta: str) -> list[str]:
         if not delta:
@@ -49,6 +56,7 @@ class SentenceChunker:
             cleaned = strip_markdown_for_speech(raw_piece).strip()
             if cleaned:
                 chunks.append(cleaned)
+                self._emitted_count += 1
         return chunks
 
     def flush(self) -> str | None:
@@ -57,6 +65,11 @@ class SentenceChunker:
         return cleaned or None
 
     def _find_split_index(self) -> int | None:
+        clause_limit = (
+            self._first_clause_chars
+            if self._emitted_count == 0 and self._first_clause_chars is not None
+            else self._min_clause_chars
+        )
         for i, ch in enumerate(self._buf):
             if ch in ".!?\n":
                 # Keep numbers like 3.14 together when followed directly by a digit.
@@ -65,7 +78,7 @@ class SentenceChunker:
                 if i + 1 == len(self._buf) or self._buf[i + 1].isspace():
                     if len(self._buf[: i + 1].strip()) >= 4:
                         return i
-            elif ch in ",;:" and i + 1 >= self._min_clause_chars:
+            elif ch in ",;:" and i + 1 >= clause_limit:
                 if i + 1 == len(self._buf) or self._buf[i + 1].isspace():
                     return i
         return None

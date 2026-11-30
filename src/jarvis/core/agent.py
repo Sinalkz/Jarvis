@@ -94,6 +94,14 @@ class AgentEngine:
         self.registry = registry
         self.approvals = approvals
         self._llm_factory = llm_factory
+        self._llm_cache: dict[PersonaMode, LLMProvider] = {}
+
+    def _get_llm(self, mode: PersonaMode) -> LLMProvider:
+        cached = self._llm_cache.get(mode)
+        if cached is None:
+            cached = self._llm_factory(self.settings, mode)
+            self._llm_cache[mode] = cached
+        return cached
 
     def _build_llm_messages(
         self,
@@ -204,7 +212,7 @@ class AgentEngine:
             }
             return
 
-        llm = self._llm_factory(self.settings, mode)
+        llm = self._get_llm(mode)
         messages = self._build_llm_messages(
             conversation_id=conversation_id,
             mode=mode,

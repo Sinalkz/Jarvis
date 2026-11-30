@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -46,10 +48,26 @@ def create_app(
             http_client=http_client,
         )
         app.state.container = container
+
+        async def _warmup_connections() -> None:
+            if container.settings.has_openrouter_key() and container._owns_http_client:
+                with contextlib.suppress(Exception):
+                    key = container.settings.openrouter_api_key
+                    await container.http_client.get(
+                        "https://openrouter.ai/api/v1/models",
+                        headers={"Authorization": f"Bearer {key}"},
+                        timeout=5.0,
+                    )
+
+        warmup_task = asyncio.create_task(_warmup_connections())
         try:
             yield
         finally:
-            container.close()
+            if not warmup_task.done():
+                warmup_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await warmup_task
+            await container.aclose()
 
     app = FastAPI(title="J.A.R.V.I.S.", version="0.1.0", lifespan=lifespan)
     app.add_middleware(

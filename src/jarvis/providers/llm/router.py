@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import httpx
+
 from jarvis.config import Settings
 from jarvis.core.persona import PersonaMode
 from jarvis.providers.llm.base import LLMProvider
@@ -58,7 +60,12 @@ def resolve_provider_credentials(
     return ("ollama", settings.ollama_model, "ollama", settings.ollama_base_url.strip())
 
 
-def build_llm_provider(settings: Settings, mode: PersonaMode = "jarvis") -> LLMProvider:
+def build_llm_provider(
+    settings: Settings,
+    mode: PersonaMode = "jarvis",
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> LLMProvider:
     """Build the configured LLMProvider, falling back cleanly when API keys are missing."""
     provider_name, model_name, api_key, base_url = resolve_provider_credentials(settings, mode=mode)
     if provider_name != "ollama" and not api_key:
@@ -71,4 +78,6 @@ def build_llm_provider(settings: Settings, mode: PersonaMode = "jarvis") -> LLMP
         model_name=model_name,
         api_key=api_key,
         base_url=base_url,
+        http_client=http_client,
+        disable_reasoning=(provider_name == "openrouter" and not settings.openrouter_reasoning),
     )

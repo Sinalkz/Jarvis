@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     openrouter_tts_model: str = "elevenlabs/eleven-flash-v2.5"
     openrouter_tts_voice: str = "george"
     openrouter_stt_model: str = "elevenlabs/scribe-v2"
+    openrouter_reasoning: bool = False
 
     xai_api_key: str = ""
     xai_model: str = "grok-4-1-fast-non-reasoning"

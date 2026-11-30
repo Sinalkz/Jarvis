@@ -120,10 +120,14 @@ def _build_test_app(tmp_path: Path):
         return httpx.Response(200, text="<rss><channel><title>Feed</title></channel></rss>")
 
     settings = Settings(
+        _env_file=None,
         jarvis_data_dir=tmp_path / "data",
         jarvis_google_credentials_path=tmp_path / "data" / "credentials.json",
         jarvis_google_token_path=tmp_path / "data" / "token.json",
         jarvis_rss_feeds="https://example.com/rss",
+        openrouter_api_key="",
+        elevenlabs_api_key="",
+        xai_api_key="",
     )
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(transport_handler))
     app = create_app(

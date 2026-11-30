@@ -30,9 +30,9 @@ class PCMUtteranceBuffer:
     def __init__(
         self,
         *,
-        speech_threshold: float = 0.022,
-        silence_frames_to_commit: int = 7,
-        preroll_frames: int = 4,
+        speech_threshold: float = 0.020,
+        silence_frames_to_commit: int = 4,
+        preroll_frames: int = 3,
     ) -> None:
         self._threshold = speech_threshold
         self._silence_limit = silence_frames_to_commit
@@ -123,13 +123,20 @@ class OpenRouterTTSClient:
         return resp.content
 
     async def stream_audio(self, text_iter: AsyncIterator[str]) -> AsyncIterator[bytes]:
-        """Yield MP3 audio bytes per spoken phrase as LLM tokens arrive."""
+        """Yield MP3 audio bytes per spoken phrase with concurrent phrase prefetching."""
         self._aborted.clear()
-        chunker = SentenceChunker(min_clause_chars=32)
+        chunker = SentenceChunker(min_clause_chars=32, first_clause_chars=16)
         owns_client = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=20.0)
+        sem = asyncio.Semaphore(3)
+        audio_tasks: asyncio.Queue[asyncio.Task[bytes] | None] = asyncio.Queue()
+        pending_tasks: list[asyncio.Task[bytes]] = []
 
-        phrase_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        async def _synth_bounded(phrase: str) -> bytes:
+            async with sem:
+                if self._aborted.is_set():
+                    return b""
+                return await self._synthesize_phrase(client, phrase)
 
         async def _producer() -> None:
             try:
@@ -137,20 +144,24 @@ class OpenRouterTTSClient:
                     if self._aborted.is_set():
                         return
                     for phrase in chunker.push(delta):
-                        await phrase_queue.put(phrase)
+                        task = asyncio.create_task(_synth_bounded(phrase))
+                        pending_tasks.append(task)
+                        await audio_tasks.put(task)
                 tail = chunker.flush()
                 if tail and not self._aborted.is_set():
-                    await phrase_queue.put(tail)
+                    task = asyncio.create_task(_synth_bounded(tail))
+                    pending_tasks.append(task)
+                    await audio_tasks.put(task)
             finally:
-                await phrase_queue.put(None)
+                await audio_tasks.put(None)
 
         prod_task = asyncio.create_task(_producer())
         try:
             while not self._aborted.is_set():
-                phrase = await phrase_queue.get()
-                if phrase is None or self._aborted.is_set():
+                task = await audio_tasks.get()
+                if task is None or self._aborted.is_set():
                     break
-                audio = await self._synthesize_phrase(client, phrase)
+                audio = await task
                 if audio and not self._aborted.is_set():
                     yield audio
         finally:
@@ -158,6 +169,12 @@ class OpenRouterTTSClient:
                 prod_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await prod_task
+            for task in pending_tasks:
+                if not task.done():
+                    task.cancel()
+            for task in pending_tasks:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
             if owns_client:
                 await client.aclose()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
 from jarvis.providers.llm.base import (
@@ -27,10 +28,22 @@ class OpenAICompatProvider:
         api_key: str,
         base_url: str,
         client: AsyncOpenAI | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        disable_reasoning: bool = False,
     ) -> None:
         self.provider_name = provider_name
         self.model_name = model_name
-        self._client = client or AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self._disable_reasoning = disable_reasoning
+        if client is not None:
+            self._client = client
+        elif http_client is not None:
+            self._client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                http_client=http_client,
+            )
+        else:
+            self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
 
     async def stream_chat(
         self,
@@ -47,6 +60,8 @@ class OpenAICompatProvider:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
+        if self._disable_reasoning:
+            kwargs["extra_body"] = {"reasoning": {"enabled": False}}
 
         stream = await self._client.chat.completions.create(**kwargs)
         acc: list[dict[str, str]] = []

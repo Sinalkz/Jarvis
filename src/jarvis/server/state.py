@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from pathlib import Path
 
@@ -40,7 +41,12 @@ class AppContainer:
         self.approvals = ApprovalStore()
         self._custom_calendar = calendar_provider
         self._llm_factory = llm_factory
-        self._http_client = http_client
+        self._owns_http_client = http_client is None
+        self.http_client = http_client or httpx.AsyncClient(
+            timeout=30.0,
+            limits=httpx.Limits(max_keepalive_connections=20, max_connections=40),
+        )
+        self._http_client = self.http_client
         self._build_wiring()
 
     def _build_wiring(self) -> None:
@@ -59,7 +65,7 @@ class AppContainer:
             settings=self.settings,
             memory=self.memory,
             calendar=self.calendar,
-            http_client=self._http_client,
+            http_client=self.http_client,
         )
         register_idea_tools(self.registry, self.memory)
         register_calendar_tools(
@@ -69,12 +75,17 @@ class AppContainer:
         )
         register_briefing_tools(self.registry, self.briefing_service)
 
+        factory = (
+            functools.partial(build_llm_provider, http_client=self.http_client)
+            if self._llm_factory is build_llm_provider
+            else self._llm_factory
+        )
         self.agent = AgentEngine(
             settings=self.settings,
             memory=self.memory,
             registry=self.registry,
             approvals=self.approvals,
-            llm_factory=self._llm_factory,
+            llm_factory=factory,
         )
 
     def reload(self, new_settings: Settings) -> None:
@@ -84,3 +95,8 @@ class AppContainer:
 
     def close(self) -> None:
         self.memory.close()
+
+    async def aclose(self) -> None:
+        self.close()
+        if self._owns_http_client:
+            await self.http_client.aclose()

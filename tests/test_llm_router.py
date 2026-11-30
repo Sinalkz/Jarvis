@@ -28,6 +28,16 @@ def test_router_selects_openrouter_deepseek_default() -> None:
     assert isinstance(provider, OpenAICompatProvider)
     assert provider.provider_name == "openrouter"
     assert provider.model_name == "deepseek/deepseek-v4.1-flash-1017"
+    assert provider._disable_reasoning is True
+
+    reasoning_settings = Settings(
+        jarvis_llm_provider="openrouter",
+        openrouter_api_key="or-test-key",
+        openrouter_reasoning=True,
+    )
+    reasoning_provider = build_llm_provider(reasoning_settings, mode="jarvis")
+    assert isinstance(reasoning_provider, OpenAICompatProvider)
+    assert reasoning_provider._disable_reasoning is False
 
 
 def test_router_selects_grok_standard_and_debate_models() -> None:
