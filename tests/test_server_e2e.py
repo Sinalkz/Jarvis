@@ -161,6 +161,7 @@ def test_settings_masking_update_and_credentials_upload(tmp_path: Path) -> None:
         )
         assert ok_creds.status_code == 200
         assert ok_creds.json()["saved"] is True
+        assert (tmp_path / "data" / "credentials.json").exists()
 
 
 def test_chat_confirmation_gate_button_and_verbal_flow(tmp_path: Path) -> None:

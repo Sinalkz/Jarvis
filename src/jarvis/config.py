@@ -39,6 +39,7 @@ ENV_KEY_MAP = {
     "jarvis_location": "JARVIS_LOCATION",
     "jarvis_timezone": "JARVIS_TIMEZONE",
     "jarvis_rss_feeds": "JARVIS_RSS_FEEDS",
+    "jarvis_data_dir": "JARVIS_DATA_DIR",
 }
 
 
@@ -125,17 +126,20 @@ def mask_secret(value: str) -> str:
     return f"{cleaned[:4]}...{cleaned[-4:]}"
 
 
-def load_settings(env_file: Path | str = ".env") -> Settings:
+def load_settings(
+    env_file: Path | str = ".env",
+    base_overrides: dict[str, Any] | None = None,
+) -> Settings:
     """Load Settings combining .env values and persisted non-secret preferences."""
     env_path = Path(env_file)
-    base_kwargs: dict[str, Any] = {}
+    base_kwargs: dict[str, Any] = dict(base_overrides or {})
     if env_path.exists():
         raw_env = dotenv_values(env_path)
         for field_name, env_key in ENV_KEY_MAP.items():
             if env_key in raw_env and raw_env[env_key] is not None:
                 base_kwargs[field_name] = raw_env[env_key]
 
-    settings = Settings(**base_kwargs)
+    settings = Settings(_env_file=env_path if env_path.exists() else None, **base_kwargs)
     settings.jarvis_data_dir.mkdir(parents=True, exist_ok=True)
 
     runtime_path = settings.runtime_settings_path
@@ -143,11 +147,13 @@ def load_settings(env_file: Path | str = ".env") -> Settings:
         try:
             overrides = json.loads(runtime_path.read_text(encoding="utf-8"))
             if isinstance(overrides, dict):
-                safe_overrides = {
-                    k: v
-                    for k, v in overrides.items()
-                    if k not in SECRET_ENV_KEYS and k in ENV_KEY_MAP
-                }
+                safe_overrides: dict[str, Any] = {}
+                for k, v in overrides.items():
+                    if k not in SECRET_ENV_KEYS and k in ENV_KEY_MAP:
+                        if k.endswith("_path") or k.endswith("_dir"):
+                            safe_overrides[k] = Path(str(v))
+                        else:
+                            safe_overrides[k] = v
                 if safe_overrides:
                     settings = settings.model_copy(update=safe_overrides)
         except json.JSONDecodeError:
@@ -222,4 +228,11 @@ def save_runtime_settings(
         json.dumps(json_overrides, indent=2),
         encoding="utf-8",
     )
-    return load_settings(env_file)
+    preserved = {
+        "jarvis_data_dir": settings.jarvis_data_dir,
+        "jarvis_google_credentials_path": settings.jarvis_google_credentials_path,
+        "jarvis_google_token_path": settings.jarvis_google_token_path,
+        "jarvis_host": settings.jarvis_host,
+        "jarvis_port": settings.jarvis_port,
+    }
+    return load_settings(env_file, base_overrides=preserved)
